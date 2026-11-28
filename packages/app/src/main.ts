@@ -18,6 +18,7 @@ import { mountMidi } from './editor/midi'
 import { mountMask } from './editor/mask'
 import { mountHeaderOverflow } from './ui/header-overflow'
 import { BridgeClient } from './session/bridge-client'
+import { musicFrame } from './session/music-frame'
 import { nextBoundary } from './session/quantize'
 import { applyPalette } from './ui/palette'
 import { installViewportFit } from './ui/viewport'
@@ -178,6 +179,10 @@ const startBridge = (editor: EditorHandle): void => {
     },
     getState: () => session.getState(),
     subscribeState: (fn) => editor.onState(fn),
+    getMusic: () => musicFrame(session, []),
+    subscribeMusic: (send) => {
+      return editor.onPatternEvents((events) => send(musicFrame(session, events)))
+    },
   })
   client.start()
 }

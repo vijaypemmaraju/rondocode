@@ -4,6 +4,7 @@ import type { SchedulerEvent } from '@rondocode/pattern'
 import { REBUILD_DEBOUNCE_MS, Session } from '../src/session/Session'
 import type { SessionState } from '../src/session/Session'
 import type { Diagnostic } from '../src/session/evalCode'
+import { musicFrame } from '../src/session/music-frame'
 
 /* Session tests run in plain Node: AudioSessionLike is mocked with a message
  * log and a settable frame clock; ticking is driven through an injected
@@ -79,6 +80,34 @@ const rig = (overrides?: { onPatternEvents?: (evs: SchedulerEvent[]) => void; no
     sent.filter((m): m is Extract<EngineMessage, { kind: K }> => m.kind === kind)
   return { audio, clock, settle, sent, intervals, diags, states, engineEvents, patternEvents, session, tick, ofKind }
 }
+
+describe('music synchronization', () => {
+  it('anchors actual scheduled notes to the audio clock and reports stop', () => {
+    const { session, audio, patternEvents, tick } = rig()
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    try {
+      session.evalCode(GOOD_SRC)
+      session.transport('play')
+      tick()
+      expect(patternEvents.length).toBeGreaterThan(0)
+      const first = patternEvents[0]!
+      const frame = musicFrame(session, first)
+      expect(frame.sentAt).toBe(1000)
+      expect(frame.audioTime).toBe(audio.currentTimeFrames / audio.sampleRate)
+      expect(frame.playing).toBe(true)
+      expect(frame.events[0]!.controls.note).toBe(60)
+      expect(frame.events[0]!.time).toBe(first[0]!.timeSec)
+      session.transport('pause')
+      expect(musicFrame(session, []).cps).toBeGreaterThan(0)
+      session.transport('stop')
+      expect(musicFrame(session, []).playing).toBe(false)
+      expect(musicFrame(session, []).cps).toBeGreaterThan(0)
+    } finally {
+      vi.restoreAllMocks()
+      session.dispose()
+    }
+  })
+})
 
 describe('Session.evalCode: apply-on-ok', () => {
   it('ok eval sends defineSynth and registers the pattern', () => {

@@ -60,6 +60,8 @@ export interface BridgeAdapter {
   getState?: () => unknown
   /** Real state subscription (EditorHandle.onState); returns unsubscribe. */
   subscribeState?: (fn: () => void) => () => void
+  subscribeMusic?: (fn: (payload: unknown) => void) => () => void
+  getMusic?: () => unknown
 }
 
 export interface BridgeClientOpts {
@@ -91,6 +93,7 @@ export class BridgeClient {
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
   private unsubscribeState: (() => void) | undefined
+  private unsubscribeMusic: (() => void) | undefined
 
   constructor(adapter: BridgeAdapter, opts?: BridgeClientOpts) {
     this.adapter = adapter
@@ -109,6 +112,9 @@ export class BridgeClient {
   start(): void {
     if (this.stopped || this.ws !== undefined) return
     this.unsubscribeState ??= this.adapter.subscribeState?.(() => this.notifyState())
+    this.unsubscribeMusic ??= this.adapter.subscribeMusic?.((payload) => {
+      this.sendFrame({ notify: 'music', payload })
+    })
     this.connect()
   }
 
@@ -119,6 +125,8 @@ export class BridgeClient {
     this.stopHeartbeat()
     this.unsubscribeState?.()
     this.unsubscribeState = undefined
+    this.unsubscribeMusic?.()
+    this.unsubscribeMusic = undefined
     this.ws?.close()
     this.ws = undefined
     this.open = false
@@ -210,6 +218,9 @@ export class BridgeClient {
   private notifyState(): void {
     if (!this.open || this.adapter.getState === undefined) return
     this.sendFrame({ notify: 'state', payload: this.adapter.getState() })
+    if (this.adapter.getMusic !== undefined) {
+      this.sendFrame({ notify: 'music', payload: this.adapter.getMusic() })
+    }
   }
 
   private sendFrame(frame: unknown): void {

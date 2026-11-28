@@ -183,6 +183,27 @@ describe('BridgeClient', () => {
     expect(ws.frames().filter((f) => f.notify === 'state').length).toBe(before + 3)
   })
 
+  it('sends music snapshots on state change and each heartbeat, but stops after disconnect', () => {
+    vi.useFakeTimers()
+    let playing = false
+    let notify: (() => void) | undefined
+    const { ws } = rig({
+      getState: () => ({ playing }),
+      getMusic: () => ({ playing, events: [] }),
+      subscribeState: (fn) => { notify = fn; return () => { notify = undefined } },
+    }, { heartbeatMs: 2000 })
+    ws.emit('open')
+    expect(ws.frames().filter((f) => f.notify === 'music')).toHaveLength(1)
+    playing = true
+    notify?.()
+    expect(ws.frames().at(-1)).toEqual({ notify: 'music', payload: { playing: true, events: [] } })
+    vi.advanceTimersByTime(2000)
+    expect(ws.frames().filter((f) => f.notify === 'music')).toHaveLength(3)
+    ws.emit('close')
+    vi.advanceTimersByTime(2000)
+    expect(ws.frames().filter((f) => f.notify === 'music')).toHaveLength(3)
+  })
+
   it('reconnects with doubling backoff capped at 30x, resetting on success', () => {
     vi.useFakeTimers()
     const { ws } = rig({}, { retryMs: 1000 })

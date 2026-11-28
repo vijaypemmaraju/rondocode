@@ -3,6 +3,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import type { WebSocket } from 'ws'
+import { musicFrame } from './music-contract'
 
 /* ------------------------------------------------------------------------- *
  * Bridge: the local Node side of the MCP↔browser link. An MCP server (Task
@@ -33,6 +34,8 @@ import type { WebSocket } from 'ws'
 
 /** Close code sent to a browser session displaced by a newer connection. */
 export const SUPERSEDED = 4000
+const MUSIC_BUFFER_LIMIT = 1024 * 1024
+const MUSIC_WARNING_INTERVAL_MS = 10_000
 
 interface Pending {
   resolve: (v: unknown) => void
@@ -61,6 +64,8 @@ export class Bridge {
   private readonly pending = new Map<string, Pending>()
   private session: WebSocket | undefined
   private listening = false
+  private readonly musicClients = new Set<ServerResponse>()
+  private lastMusicWarning = -Infinity
 
   /** Browser-initiated notifications land here (assign before/after listen). */
   onNotify: ((kind: NotifyKind, payload: unknown) => void) | undefined
@@ -71,6 +76,10 @@ export class Bridge {
     // Non-upgrade HTTP requests: give the optional handler (the /complete
     // routes) first look, else a plain 404.
     this.server = createServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/music') {
+        this.serveMusic(req, res)
+        return
+      }
       // `GET /doc` — the EDITOR's document, for tooling that has to write what
       // the human is actually looking at back to disk (scripts/pull-local.ts).
       //
@@ -98,6 +107,46 @@ export class Bridge {
       if (!this.listening) return // the bind failure: server's own handler rejects
       console.warn('[bridge] websocket server error:', err.message)
     })
+  }
+
+  private serveMusic(req: IncomingMessage, res: ServerResponse): void {
+    const peer = req.socket.remoteAddress
+    if ((peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') || req.headers.origin) {
+      res.writeHead(403).end()
+      return
+    }
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+    })
+    res.write(': connected\n\n')
+    this.musicClients.add(res)
+    res.on('close', () => this.musicClients.delete(res))
+  }
+
+  private broadcastMusic(payload: unknown): void {
+    const parsed = musicFrame.safeParse(payload)
+    if (!parsed.success) {
+      const now = Date.now()
+      if (now - this.lastMusicWarning >= MUSIC_WARNING_INTERVAL_MS) {
+        this.lastMusicWarning = now
+        console.warn('[bridge] invalid music frame:', parsed.error.issues[0]?.message)
+      }
+      return
+    }
+    const frame = `event: music\ndata: ${JSON.stringify(parsed.data)}\n\n`
+    const bytes = Buffer.byteLength(frame)
+    for (const client of this.musicClients) {
+      // A stalled consumer must not grow the server's memory without bound.
+      // A false write return alone means temporary backpressure, not failure.
+      if (client.writableLength + bytes > MUSIC_BUFFER_LIMIT) client.destroy()
+      else client.write(frame)
+    }
+  }
+
+  private musicDisconnected(): void {
+    for (const client of this.musicClients) client.write('event: disconnected\ndata: {}\n\n')
   }
 
   /** Answer `GET /doc` from the connected browser, as JSON. */
@@ -176,6 +225,8 @@ export class Bridge {
 
   /** Stop listening and drop the session; pending calls reject. */
   close(): Promise<void> {
+    for (const client of this.musicClients) client.end()
+    this.musicClients.clear()
     for (const ws of this.wss.clients) ws.close(1001, 'bridge shutting down')
     this.session = undefined
     this.rejectPending(() => true, 'bridge closed')
@@ -191,6 +242,7 @@ export class Bridge {
   private adopt(ws: WebSocket): void {
     const prev = this.session
     if (prev !== undefined) {
+      this.musicDisconnected()
       prev.close(SUPERSEDED, 'superseded by new session')
       // Don't wait for the close handshake: answers from the displaced
       // socket can no longer be trusted to arrive.
@@ -199,7 +251,10 @@ export class Bridge {
     this.session = ws
     ws.on('message', (data) => this.onFrame(ws, String(data)))
     ws.on('close', () => {
-      if (this.session === ws) this.session = undefined
+      if (this.session === ws) {
+        this.session = undefined
+        this.musicDisconnected()
+      }
       this.rejectPending((p) => p.socket === ws, 'session disconnected')
     })
     ws.on('error', (err) => {
@@ -222,6 +277,10 @@ export class Bridge {
     const m = msg as { id?: unknown; result?: unknown; error?: unknown; notify?: unknown; payload?: unknown }
 
     if (typeof m.notify === 'string') {
+      if (m.notify === 'music') {
+        if (this.session === ws) this.broadcastMusic(m.payload)
+        return
+      }
       if (m.notify === 'diagnostics' || m.notify === 'state' || m.notify === 'hello') {
         this.onNotify?.(m.notify, m.payload)
       } else {

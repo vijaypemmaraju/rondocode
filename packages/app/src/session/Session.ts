@@ -832,6 +832,11 @@ export class Session {
     return this.scheduler.cycle
   }
 
+  /** The scheduler's audio clock, in seconds, for external synchronization. */
+  get audioTime(): number {
+    return this.audio.currentTimeFrames / this.audio.sampleRate
+  }
+
   /** Push the scheduler's tempo to the ENGINE when it changed, so `sync` lfo
    *  and delay nodes re-rate to the transport. Called from every place the
    *  scheduler's cps can move — a `cps` line in an eval, and transport() —

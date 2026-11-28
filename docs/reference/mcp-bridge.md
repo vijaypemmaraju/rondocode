@@ -1,5 +1,8 @@
 # The MCP bridge
 
+Other local processes can follow playback on the separate, read-only
+[music stream](music-stream.md).
+
 The bridge lets an AI agent drive a **live** rondocode session: read the code
 that is playing, evaluate a new program, move a param, start and stop the
 transport. It is the link between an MCP client (Claude Code, Claude Desktop)

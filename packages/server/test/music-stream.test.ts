@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { get } from 'node:http'
 import WebSocket from 'ws'
 import { Bridge } from '../src/bridge'
@@ -7,12 +7,13 @@ const snapshot = {
   version: 1, sentAt: 1000, audioTime: 20, cycle: 3.5,
   playing: true, paused: false, cps: 0.5, timeSig: { num: 4, den: 4 },
   events: [{ time: 20.1, duration: 0.5, cycle: 3,
-    controls: { sound: 'bells', note: 72, gain: 0.7 } }],
+    controls: { sound: 'bells data: bright', note: 72, gain: 0.7 } }],
 }
 
 describe('music stream', () => {
   it('forwards validated scheduled events without displacing the editor', async () => {
     const bridge = new Bridge({ port: 0 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await bridge.listen()
     const ws = new WebSocket(`ws://127.0.0.1:${bridge.port}/session`)
     try {
@@ -28,13 +29,17 @@ describe('music stream', () => {
             if (!sent) {
               sent = true
               ws.send(JSON.stringify({ notify: 'music', payload: { ...snapshot, version: 2 } }))
+              ws.send(JSON.stringify({ notify: 'music', payload: { ...snapshot, version: 2 } }))
               ws.send(JSON.stringify({ notify: 'music', payload: snapshot }))
               return
             }
             if (!text.includes('event: music')) return
             try {
               expect(text.match(/event: music/g)).toHaveLength(1)
-              expect(JSON.parse(text.split('data: ')[1]!.split('\n')[0]!)).toEqual(snapshot)
+              const block = text.split('\n\n').find((part) => part.startsWith('event: music\n'))!
+              const data = block.split('\n').find((line) => line.startsWith('data: '))!
+              expect(JSON.parse(data.slice(6))).toEqual(snapshot)
+              expect(warn).toHaveBeenCalledTimes(1)
               if (!disconnected) {
                 expect(bridge.connected).toBe(true)
                 disconnected = true
@@ -53,6 +58,7 @@ describe('music stream', () => {
     } finally {
       ws.terminate()
       await bridge.close()
+      warn.mockRestore()
     }
   })
 

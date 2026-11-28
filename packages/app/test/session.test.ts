@@ -97,8 +97,11 @@ describe('music synchronization', () => {
       expect(frame.playing).toBe(true)
       expect(frame.events[0]!.controls.note).toBe(60)
       expect(frame.events[0]!.time).toBe(first[0]!.timeSec)
+      session.transport('pause')
+      expect(musicFrame(session, []).cps).toBeGreaterThan(0)
       session.transport('stop')
       expect(musicFrame(session, []).playing).toBe(false)
+      expect(musicFrame(session, []).cps).toBeGreaterThan(0)
     } finally {
       vi.restoreAllMocks()
       session.dispose()

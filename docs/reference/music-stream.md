@@ -15,7 +15,8 @@ Each `music` event contains JSON in this shape:
             "controls":{"sound":"bells","note":72,"gain":0.7}}]}
 ```
 
-`audioTime` and event `time` are seconds on the same audio context clock.
+`audioTime` and event `time` are seconds on the same AudioContext clock. The
+worklet and audio device can lag that host-side clock.
 Events arrive ahead of playback: use `time - audioTime`, not receipt time,
 to schedule them. `sentAt` is the browser's Unix clock in seconds, sampled
 alongside `audioTime`; for two processes on one machine, it permits an
@@ -33,6 +34,9 @@ session, discard scheduled future events that are no longer valid. A
 `disconnected` event means the editor has gone away; stop extrapolating and
 discard queued events. Reconnecting listeners receive subsequent frames,
 not a history.
+
+Invalid frames are dropped and logged with a rate-limited warning. A listener
+that cannot keep up is disconnected before its buffered output exceeds 1 MiB.
 
 The stream describes Rondo's live scheduled performance. It does not import
 Cheeptune scores, render a score offline, or promise that another program has

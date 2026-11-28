@@ -34,6 +34,8 @@ import { musicFrame } from './music-contract'
 
 /** Close code sent to a browser session displaced by a newer connection. */
 export const SUPERSEDED = 4000
+const MUSIC_BUFFER_LIMIT = 1024 * 1024
+const MUSIC_WARNING_INTERVAL_MS = 10_000
 
 interface Pending {
   resolve: (v: unknown) => void
@@ -63,6 +65,7 @@ export class Bridge {
   private session: WebSocket | undefined
   private listening = false
   private readonly musicClients = new Set<ServerResponse>()
+  private lastMusicWarning = -Infinity
 
   /** Browser-initiated notifications land here (assign before/after listen). */
   onNotify: ((kind: NotifyKind, payload: unknown) => void) | undefined
@@ -124,11 +127,20 @@ export class Bridge {
 
   private broadcastMusic(payload: unknown): void {
     const parsed = musicFrame.safeParse(payload)
-    if (!parsed.success) return
+    if (!parsed.success) {
+      const now = Date.now()
+      if (now - this.lastMusicWarning >= MUSIC_WARNING_INTERVAL_MS) {
+        this.lastMusicWarning = now
+        console.warn('[bridge] invalid music frame:', parsed.error.issues[0]?.message)
+      }
+      return
+    }
     const frame = `event: music\ndata: ${JSON.stringify(parsed.data)}\n\n`
+    const bytes = Buffer.byteLength(frame)
     for (const client of this.musicClients) {
       // A stalled consumer must not grow the server's memory without bound.
-      if (client.writableLength > 1024 * 1024) client.destroy()
+      // A false write return alone means temporary backpressure, not failure.
+      if (client.writableLength + bytes > MUSIC_BUFFER_LIMIT) client.destroy()
       else client.write(frame)
     }
   }
